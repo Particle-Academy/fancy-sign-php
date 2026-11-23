@@ -8,6 +8,10 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+### Changed
+
+- Conformance fixtures 0.62.0: the `sign/*` rows are now pinned at fancy-conformance 0.62.0 (was 0.58.0); every row count is unchanged. Test-only; no runtime change, nothing to do.
+
 ## [0.7.1] - 2026-11-19
 
 ### Fixed
