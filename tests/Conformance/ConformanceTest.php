@@ -13,10 +13,11 @@ use ParticleAcademy\Conformance\Conformance;
  * if the implementation they came from still produces them after the trip
  * through JSON and disk.
  *
- * The fixture set is pinned EXACTLY in require-dev, and the first two tests
+ * The fixture set is pinned in require-dev as a caret on one minor (patches
+ * only), the installed version is asserted exactly, and the first two tests
  * make the pin a checked claim.
  */
-const FSC_PINNED_SUITE_VERSION = '0.62.0';
+const FSC_PINNED_SUITE_VERSION = '0.64.0';
 
 /** Exact row counts. A row lost between the exporter and the loader fails here. */
 const FSC_ROWS = [
@@ -34,7 +35,7 @@ it('runs against the pinned fixture set, and says which', function (): void {
 it('pins the fixture set exactly in composer.json', function (): void {
     $composer = json_decode((string) file_get_contents(dirname(__DIR__, 2).'/composer.json'), true, flags: JSON_THROW_ON_ERROR);
 
-    expect($composer['require-dev']['particle-academy/fancy-conformance'] ?? null)->toBe(FSC_PINNED_SUITE_VERSION);
+    expect($composer['require-dev']['particle-academy/fancy-conformance'] ?? null)->toBe('^'.FSC_PINNED_SUITE_VERSION);
 });
 
 it('runs every sign suite in the fixture set, and no other', function (): void {
