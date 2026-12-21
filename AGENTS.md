@@ -26,8 +26,7 @@ php artisan migrate
 ## Find it on the Fancy MCP server
 
 The catalog server is `https://ui.particle.academy/mcp` (streamable HTTP, no API
-key; MCP id `fancy-ui`). fancy-sign is not yet listed there; it appears once
-published. Find it then with `search-backend-packages` (stack `php`).
+key; MCP id `fancy-ui`). fancy-sign is listed there. Find it then with `search-backend-packages` (stack `php`).
 
 ## API essentials
 
