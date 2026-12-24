@@ -17,35 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Facade;
 
-/** Native mode is opt-in and refuses any database outside our disposable cluster. */
-function f388Boot(): void
-{
-    $database = getenv('SIGN388_PG_DATABASE');
-    if ($database === false || $database === '') {
-        TestApp::boot();
-
-        return;
-    }
-    $port = (int) getenv('SIGN388_PG_PORT');
-    $directory = str_replace('\\', '/', (string) getenv('SIGN388_PG_ROOT'));
-    if ($port < 10000 || preg_match('/^sign388_[a-f0-9]+$/D', $database) !== 1
-        || ! str_starts_with($directory, 'E:/_scratch/sign-atomic-388-evidence/cluster-')) {
-        throw new RuntimeException('Refusing a database outside the owned disposable test cluster.');
-    }
-    $config = ['driver' => 'pgsql', 'host' => '127.0.0.1', 'port' => $port, 'database' => $database,
-        'username' => 'sign388', 'password' => (string) getenv('SIGN388_PG_PASSWORD'), 'charset' => 'utf8',
-        'prefix' => '', 'search_path' => 'public', 'sslmode' => 'disable'];
-    $pdo = new PDO("pgsql:host=127.0.0.1;port={$port};dbname={$database}", 'sign388', $config['password']);
-    $identity = $pdo->query("select current_database() as database, current_setting('data_directory') as directory")->fetch(PDO::FETCH_ASSOC);
-    if ($identity['database'] !== $database || str_replace('\\', '/', $identity['directory']) !== $directory) {
-        throw new RuntimeException('Refusing an unexpected PostgreSQL identity.');
-    }
-    // This database was created by native.py for this attempt, never a shared database.
-    $pdo->exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
-    TestApp::boot(['database.default' => 'sign388', 'database.connections.sign388' => $config]);
-}
-
-function f388Rows(): string
+function fsaRows(): string
 {
     return serialize(array_map(fn (string $table) => DB::table('fancy_sign_'.$table)->get()->all(),
         ['envelopes', 'events', 'links', 'otps', 'sessions', 'hits', 'org_settings', 'blobs']));
@@ -60,7 +32,7 @@ afterEach(function (): void {
 });
 
 it('refuses bounded sender values before any database row or mail changes', function (string $operation, string $bad) {
-    f388Boot();
+    TestApp::boot();
     $s = app(Signing::class);
     $h = ['signing' => $s, 'mailer' => TestApp::$mailer];
     $id = $s->create(fdmInput(), 'user:1')['id'];
@@ -71,7 +43,7 @@ it('refuses bounded sender values before any database row or mail changes', func
         $s->send($id, 'user:1');
         fdmSignAs($h, $id, 'alice');
     }
-    $before = f388Rows();
+    $before = fsaRows();
     $mailed = count(TestApp::$mailer->sent);
     $call = match ($operation) {
         'create' => fn () => $s->create(fdmInput(), $bad),
@@ -89,15 +61,15 @@ it('refuses bounded sender values before any database row or mail changes', func
     } catch (SignError $e) {
         expect($e->errorCode)->toBe('invalid_request');
     }
-    expect(f388Rows())->toBe($before)->and(TestApp::$mailer->sent)->toHaveCount($mailed);
+    expect(fsaRows())->toBe($before)->and(TestApp::$mailer->sent)->toHaveCount($mailed);
 })->with(['create', 'update', 'send', 'void', 'invite', 'remind', 'attachFinal', 'settings'])
     ->with(['192 ASCII characters' => [str_repeat('a', 192)], '192 multibyte characters' => [str_repeat('界', 192)], 'NUL' => ["user\0name"]]);
 
 it('refuses an invalid organisation id before creating its envelope or data blob', function (string $org) {
-    f388Boot();
-    $before = f388Rows();
+    TestApp::boot();
+    $before = fsaRows();
     fsExpectError(fn () => app(Signing::class)->create(fdmInput(), 'user:1', $org), 'invalid_request');
-    expect(f388Rows())->toBe($before);
+    expect(fsaRows())->toBe($before);
 })->with([
     '65 characters' => [str_repeat('o', 65)],
     'NUL' => ["org\0id"],
@@ -105,7 +77,7 @@ it('refuses an invalid organisation id before creating its envelope or data blob
 ]);
 
 it('accepts exact character boundaries including multibyte text', function () {
-    f388Boot();
+    TestApp::boot();
     $s = app(Signing::class);
     $actor = str_repeat('界', 191);
     $org = str_repeat('o', 64);
@@ -119,10 +91,10 @@ it('accepts exact character boundaries including multibyte text', function () {
 });
 
 it('rolls the status back if the matching event insert fails', function (string $operation) {
-    f388Boot();
+    TestApp::boot();
     $s = app(Signing::class);
     $id = $operation === 'create' ? null : $s->create(fdmInput(), 'user:1')['id'];
-    $before = f388Rows();
+    $before = fsaRows();
     $type = match ($operation) {
         'create' => 'envelope.created', 'send' => 'envelope.sent', 'void' => 'envelope.voided',
     };
@@ -137,28 +109,28 @@ it('rolls the status back if the matching event insert fails', function (string 
         'void' => fn () => $s->void($id, 'Test', 'user:1'),
     };
     expect($call)->toThrow(RuntimeException::class, 'Planted event insert failure.')
-        ->and(f388Rows())->toBe($before);
+        ->and(fsaRows())->toBe($before);
 })->with(['create', 'send', 'void']);
 
 it('does not append a status event when its envelope write fails', function () {
-    f388Boot();
+    TestApp::boot();
     $s = app(Signing::class);
     $h = ['signing' => $s, 'mailer' => TestApp::$mailer];
     $id = fdmSent($h)['id'];
     $token = fdmInvite($h, $id, 'alice');
     $session = fdmOpen($h, $token, 'alice');
-    $before = f388Rows();
+    $before = fsaRows();
     DB::connection()->beforeExecuting(function (string $query): void {
         if (str_starts_with(strtolower($query), 'update "fancy_sign_envelopes"')) {
             throw new RuntimeException('Planted envelope write failure.');
         }
     });
     expect(fn () => $s->decline($token, $session, 'No', fsCtx()))->toThrow(RuntimeException::class, 'Planted envelope write failure.')
-        ->and(f388Rows())->toBe($before);
+        ->and(fsaRows())->toBe($before);
 });
 
-it('has no unrelated candidate or shared store in its database repository', function () {
-    f388Boot();
+it('tests the database repository, not the memory one', function () {
+    TestApp::boot();
     expect(app(Repository::class))->toBeInstanceOf(DatabaseRepository::class);
 });
 
@@ -177,7 +149,7 @@ dataset('bounded storage columns', [
 ]);
 
 /** Exercise each public store write, not just a length helper in isolation. */
-function f388Write(Repository $repo, string $table, string $column, string $bad): void
+function fsaWrite(Repository $repo, string $table, string $column, string $bad): void
 {
     $row = match ($table) {
         'envelopes' => ['id' => 'E1', 'org_id' => null, 'status' => 'draft', 'created_by' => 'user:1', 'created_at' => '2026-12-24T12:00:00Z'],
@@ -204,16 +176,16 @@ function f388Write(Repository $repo, string $table, string $column, string $bad)
 }
 
 it('refuses every bounded storage column before a database write', function (string $table, string $column, int $max) {
-    f388Boot();
-    $before = f388Rows();
-    fsExpectError(fn () => f388Write(app(Repository::class), $table, $column, str_repeat('界', $max + 1)), 'invalid_request');
-    expect(f388Rows())->toBe($before);
+    TestApp::boot();
+    $before = fsaRows();
+    fsExpectError(fn () => fsaWrite(app(Repository::class), $table, $column, str_repeat('界', $max + 1)), 'invalid_request');
+    expect(fsaRows())->toBe($before);
 })->with('bounded storage columns');
 
 it('refuses overlong values in every bounded memory-store column', function (string $table, string $column, int $max) {
     $repo = new InMemoryRepository;
     $before = serialize($repo);
-    fsExpectError(fn () => f388Write($repo, $table, $column, str_repeat('界', $max + 1)), 'invalid_request');
+    fsExpectError(fn () => fsaWrite($repo, $table, $column, str_repeat('界', $max + 1)), 'invalid_request');
     expect(serialize($repo))->toBe($before);
 })->with('bounded storage columns');
 
@@ -231,7 +203,7 @@ it('rolls back writes made inside a failed memory append callback', function () 
 });
 
 it('keeps completion status and both completion events atomic on a storage failure', function (string $mode, string $failure) {
-    f388Boot();
+    TestApp::boot();
     $s = app(Signing::class);
     $h = ['signing' => $s, 'mailer' => TestApp::$mailer];
     $id = $mode === 'data' ? fdmSent($h)['id'] : fsSent($h)['id'];

@@ -8,9 +8,11 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-24
+
 ### Security
 
-- Refuse actors longer than 191 UTF-8 characters, invalid organisation ids and NUL in indexed text before changing state. Both shipped stores now enforce all bounded string columns, including on SQLite. Invalid input returns `invalid_request`; existing stored chains are read and verified unchanged.
+- **On a database that enforces column lengths (confirmed on PostgreSQL), an actor longer than 191 characters could change an envelope's status without its event.** The status was saved before the event was refused by the database. Refuse actors longer than 191 UTF-8 characters, invalid organisation ids and NUL in indexed text before changing state. Both shipped stores now enforce all bounded string columns, including on SQLite. Invalid input returns `invalid_request`; existing stored chains are read and verified unchanged. **What to do:** nothing, unless your app passes actors that long; shorten them, for example to `user:<id>`.
 - Save envelope status and its event in the same append transaction. Completion's events, document and status also roll back together in the shipped stores; rolled-back completion events are never delivered to the host. Custom repositories keep the existing interface and can implement the additive `AtomicRepository` interface for multi-event completion transactions; their append callback must remain atomic.
 
 ## [0.7.2] - 2026-12-24
