@@ -139,6 +139,13 @@ a byte moved.
   `require-dev`.
 - **Nothing platform-dependent reaches a golden:** no PDF bytes (zlib), no
   rects (floats), no random ids. Placement is pinned as page numbers.
+- **`sign/stored-chain` is the one suite `Export.php` never writes.** It holds
+  rows the released v0.7.1 stored on SQLite, and `StoredChainTest` requires
+  their exact head hash and row count. Red there means evidence already in a
+  host's database stopped verifying: fix the code, never the fixture. Any change
+  to `EventChain`, `CanonicalJson` or `DatabaseRepository` has to keep it green.
+  That includes integers above 2^53, which v0.7.1 accepted and hashed. MySQL and
+  PostgreSQL are not covered.
 - Locally the fixture set comes from `../fancy-conformance` through
   `composer.local.json`.
 

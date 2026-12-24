@@ -8,6 +8,10 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+### Added
+
+- A test that event chains stored by the released 0.7.1 keep verifying, to the same head hash and row count (`StoredChainTest`, over fancy-conformance's new `sign/stored-chain`). SQLite only; MySQL and PostgreSQL are not covered. Test-only; no runtime change, nothing to do.
+
 ### Changed
 
 - **Docs:** the README and `AGENTS.md` say this package is on the Fancy MCP catalog server, which it is. No code changed; nothing to do.
