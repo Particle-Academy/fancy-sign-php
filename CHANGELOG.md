@@ -8,6 +8,8 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-24
+
 ### Added
 
 - A test that event chains stored by the released 0.7.1 keep verifying, to the same head hash and row count (`StoredChainTest`, over fancy-conformance's new `sign/stored-chain`). SQLite only; MySQL and PostgreSQL are not covered. Test-only; no runtime change, nothing to do.
@@ -15,7 +17,7 @@ BREAKING and says what a consumer must do.
 ### Changed
 
 - **Docs:** the README and `AGENTS.md` say this package is on the Fancy MCP catalog server, which it is. No code changed; nothing to do.
-- fancy-conformance range moved to ^0.64.0 (dev-only; was 0.62.0). Test-only; no runtime change, nothing to do.
+- fancy-conformance range moved to ^0.66.0 (dev-only; was 0.62.0). Test-only; no runtime change, nothing to do.
 - Conformance fixtures 0.62.0: the `sign/*` rows are now pinned at fancy-conformance 0.62.0 (was 0.58.0); every row count is unchanged. Test-only; no runtime change, nothing to do.
 - **Docs:** the verifier's limit is written down. The completion seals the chain up to `envelope.completed`, so an event list with rows cut off after it (`seal.applied`, `document.finalized`) still verifies. Behaviour is unchanged. To know a list is whole, compare `EventChain::verify($events)['head']` with the envelope's `chain_head`, stored apart from the events.
 
