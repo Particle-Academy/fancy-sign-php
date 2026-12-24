@@ -95,6 +95,10 @@ No third-party code.
   A PAdES seal that any reader can check is a later phase, as are advanced
   signatures through a trust service. `settings.level` other than `ses` and
   `settings.seal` other than `none` are refused today.
+- The completion seals the chain up to `envelope.completed`. Events cut off
+  AFTER it (`seal.applied`, `document.finalized`) still verify; compare the
+  last event's hash with the envelope's `chain_head`, kept apart from the
+  events, to know the list is whole.
 - `page.viewed` is what the signer's browser says. It is a claim, never proof
   of reading. So is `document.rendered` in data mode.
 - In data mode the package fixes the CONTENT, not the presentation: the host's

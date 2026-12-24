@@ -107,7 +107,19 @@ key; MCP id `fancy-ui`). fancy-sign is listed there. Find it then with `search-b
 - **Verify:** `verify(final.pdf, completion.json, events?)` names the first
   failure (`completion_invalid`, `token_mismatch`, `seal_invalid`,
   `final_hash_mismatch`, `prefix_mismatch`, `chain_broken`,
-  `chain_head_mismatch`).
+  `chain_head_mismatch`). It does not say the event list is WHOLE: rows cut off
+  after `envelope.completed` (`seal.applied`, `document.finalized`) still
+  verify. To know, compare `EventChain::verify($events)['head']` with the
+  envelope's `chain_head` that you stored apart from those events. The same goes
+  for `verifyData()`.
+- **Step-up evidence is plain JSON data.** What your `StepUpVerifier` returns is
+  hashed into the chain: UTF-8 strings, integers of any size, booleans. A float
+  (send a score as a string), text or a key that is not UTF-8, a key starting
+  with a NUL byte, or more than 60 levels of nesting is refused with
+  `invalid_request` before the accept code is spent; the signer retries with the
+  same code once your verifier is fixed. The same goes for the `$actor`,
+  titles, names and labels you pass: UTF-8, or `invalid_request` with nothing
+  changed.
 
 ## Data mode: the package signs data, the host does the rest (0.7.0)
 

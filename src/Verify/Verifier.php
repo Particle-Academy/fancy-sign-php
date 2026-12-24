@@ -27,6 +27,13 @@ use FancySign\Seal\Ed25519;
  * The prefix check needs nothing of ours: truncate the final PDF at
  * `as_sent_bytes` and hash it. It runs here for convenience.
  *
+ * WHAT IT DOES NOT SAY: that the list is the whole chain. The record seals the
+ * head at `envelope.completed`, so everything up to there must be present, but
+ * rows cut off AFTER it (`seal.applied`, `document.finalized`) leave an intact
+ * chain that holds the sealed head, and it verifies. To know nothing was cut,
+ * compare `EventChain::verify($events)['head']` with the envelope's
+ * `chain_head` as the host holds it, apart from the list being checked.
+ *
  * This takes no file paths and fetches nothing. A host serving the public
  * verify endpoint caps the upload size before calling it.
  */

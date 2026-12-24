@@ -17,6 +17,17 @@ BREAKING and says what a consumer must do.
 - **Docs:** the README and `AGENTS.md` say this package is on the Fancy MCP catalog server, which it is. No code changed; nothing to do.
 - fancy-conformance range moved to ^0.64.0 (dev-only; was 0.62.0). Test-only; no runtime change, nothing to do.
 - Conformance fixtures 0.62.0: the `sign/*` rows are now pinned at fancy-conformance 0.62.0 (was 0.58.0); every row count is unchanged. Test-only; no runtime change, nothing to do.
+- **Docs:** the verifier's limit is written down. The completion seals the chain up to `envelope.completed`, so an event list with rows cut off after it (`seal.applied`, `document.finalized`) still verifies. Behaviour is unchanged. To know a list is whole, compare `EventChain::verify($events)['head']` with the envelope's `chain_head`, stored apart from the events.
+
+### Fixed
+
+- **Bad step-up evidence no longer costs the signer their code.** A float, a key starting with a NUL byte or text that is not UTF-8 in what a host's `StepUpVerifier` returns threw a raw exception after the accept code was spent and `otp.verified`, `field.completed` and `mark.adopted` were on the chain. It is now `invalid_request` (422), saying what is wrong, with nothing changed: the same code still signs. Evidence that contains itself is refused too; it used to exhaust PHP's memory. Integers above 2^53 are accepted as before.
+  - **What to do:** nothing if your verifier returns the documented strings, integers and booleans. If it returns a float, return a string.
+  - Evidence nested more than 60 levels deep is now refused. Some of it was accepted before, and an export of it could not be read back by `POST verify`.
+  - An object in the evidence is recorded as the JSON it encodes to. A `DateTime` used to be hashed in another key order than the database store reads back, so that envelope's chain did not verify.
+- **An actor that is not UTF-8 is refused before anything changes** by `create`, `send`, `void`, `remind`, `invite` and `attachFinal`. `send` and `void` used to save the new status and then throw, and `remind` and `invite` replaced the signer's link and mailed it. Nothing to do.
+- **A title, signer name, field label or pdf document that is not UTF-8 is refused at `create`** (and in previews). A signer's name used to break the envelope at completion, after the last signature; a pdf document's content hash came out as the hash of nothing. Nothing to do; the database store could never save such an envelope.
+- **`void()` with a refused reason leaves the envelope open.** It used to save `voided` first and then refuse the reason, with no `envelope.voided` event. Nothing to do.
 
 ## [0.7.1] - 2026-11-19
 

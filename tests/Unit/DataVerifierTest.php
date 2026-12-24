@@ -89,6 +89,23 @@ it('names each verifyData failure, in order', function () {
         ->and($reason(fdmQuote(), $completion, $c['events']))->toBe('signature_not_in_chain');
 });
 
+it('misses a cut document.finalized without its final record, and names it with one', function () {
+    $c = fdvCompleted();
+    $final = $c['h']['signing']->attachFinal($c['id'], str_repeat('a', 64), 10, 'user:1');
+    $events = $c['h']['signing']->events($c['id']);
+    $head = $c['h']['signing']->envelope($c['id'])['chain_head'];
+    $v = fdvVerifier($c['h']);
+
+    expect(array_slice(array_column($events, 'type'), -3))->toBe(['envelope.completed', 'seal.applied', 'document.finalized']);
+    foreach ([1, 2] as $rows) {
+        $cut = array_slice($events, 0, -$rows);
+        expect($v->verifyData(fdmQuote(), $c['completion'], $cut)['ok'])->toBeTrue()
+            ->and($v->verifyData(fdmQuote(), $c['completion'], $cut, final: $final)['reason'])->toBe('final_invalid')
+            ->and(FancySign\Chain\EventChain::verify($cut)['head'])->not->toBe($head);
+    }
+    expect($v->verifyData(fdmQuote(), $c['completion'], $events, final: $final)['ok'])->toBeTrue();
+});
+
 it('reports each check as true, false, or null when not reached', function () {
     $c = fdvCompleted();
     $r = fdvVerifier($c['h'])->verifyData('{"quote": "Q-1001"}', $c['completion'], $c['events'], $c['records']);

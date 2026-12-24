@@ -86,6 +86,25 @@ it('detects a chain that is valid but is not the one the record sealed', functio
     expect($r['ok'])->toBeFalse()->and($r['reason'])->toBe('chain_head_mismatch');
 });
 
+/*
+ * The verifier's documented limit (Verifier, "WHAT IT DOES NOT SAY"), pinned so
+ * the docs stay true: a list cut after the sealed head verifies, a list cut
+ * before it does not, and the envelope's chain_head tells a whole list from a
+ * cut one. A list ending AT the sealed head is also conformance row
+ * sign/completion 0010.
+ */
+it('verifies a list cut after the sealed head, which only the kept chain_head can tell from a whole one', function () {
+    [$h, $env, $pdf, $events] = fsCompleted();
+    $cut = array_slice($events, 0, -1);
+
+    expect(end($events)['type'])->toBe('seal.applied')
+        ->and(end($cut)['hash'])->toBe($env['completion']['chain_head'])
+        ->and(fsVerify($h, $pdf, $env['completion'], $cut)['ok'])->toBeTrue()
+        ->and(fsVerify($h, $pdf, $env['completion'], array_slice($events, 0, -2))['reason'])->toBe('chain_head_mismatch')
+        ->and(EventChain::verify($events)['head'])->toBe($env['chain_head'])
+        ->and(EventChain::verify($cut)['head'])->not->toBe($env['chain_head']);
+});
+
 it('refuses a completion record that is not one', function (array $record) {
     [$h, , $pdf] = fsCompleted();
     $r = fsVerify($h, $pdf, $record);

@@ -25,6 +25,7 @@ phase 1, SES. Wire contract: plan section 5.10, as implemented by the routes in
 | `src/Repository/` | the storage contract and the in-memory store |
 | `src/Laravel/` | provider, database store, mailer, sender policy, controllers |
 | `src/Support/CanonicalJson.php` | change-council's canonical JSON, copied |
+| `src/Support/HostData.php` | refuses host data the chain cannot hold, before anything changes |
 | `src/Data/CanonicalDocument.php` | `fsig-data-1`, data mode's canonical form (floats printed as ECMAScript does) |
 | `src/Data/SignatureRecord.php`, `DataCompletion.php` | data mode's `fsig_sig_v1_` per-signature record and `fsig_v2_` completion |
 | `src/Data/FinalRecord.php` | data mode's `fsig_fin_v1_` record of the host's final PDF hash (`attachFinal`) |
@@ -50,6 +51,19 @@ phase 1, SES. Wire contract: plan section 5.10, as implemented by the routes in
   completion record, the mark) holds integers or strings. A drawn mark is
   quantised to integers on `Renderer::GRID` before it is stored or hashed.
   Placement rects (floats) live on the envelope and never in an event.
+- **Host data is checked before anything changes.** `CanonicalJson` throws raw
+  exceptions, and an operation that has spent a code or saved a status by then
+  cannot take it back. `Support\HostData` refuses the same values first:
+  step-up evidence before `consumeCode()`, the actor at the top of every sender
+  method that changes something before its event, text at `validated()`, a void reason before the status is saved. The
+  check in `Signing::event()` is a net for what has nothing before it (the
+  consent version, `attachFinal`'s actor), never a replacement. `HostDataTest` compares the whole store
+  before and after. It never runs on stored rows, so it cannot stop old evidence
+  verifying.
+- **The verifier does not claim an event list is whole.** The sealed head is
+  `envelope.completed`; a list cut after it verifies, by fancy-conformance
+  `sign/completion` `0010`, and because a v0.7.0 host listener could store such
+  a list. Requiring `seal.applied` is a contract change, not a fix.
 - **`page.viewed` and `document.rendered` are the only client-sourced
   events** (`EventChain::CLIENT_TYPES`), and `EventChain::append` refuses any
   other pairing. Show them labelled as browser-reported.

@@ -21,6 +21,7 @@ use FancySign\Seal\Ed25519;
 use FancySign\StepUp\StepUpVerifier;
 use FancySign\Support\Clock;
 use FancySign\Support\Context;
+use FancySign\Support\HostData;
 use FancySign\Support\SystemClock;
 use FinePrint\Agent;
 use FinePrint\Writer\Schema;
@@ -88,6 +89,7 @@ final class Signing
      */
     public function create(array $input, string $actor, ?string $orgId = null): array
     {
+        $this->checkActor($actor);
         $id = self::ulid($this->clock->now()->getTimestamp());
         $env = $this->validated($input, ['id' => $id, 'org_id' => $orgId, 'status' => 'draft', 'created_at' => $this->at(),
             'sent_at' => null, 'completed_at' => null, 'completion' => null, 'created_by' => $actor]);
@@ -182,6 +184,7 @@ final class Signing
      */
     public function send(string $id, string $actor): array
     {
+        $this->checkActor($actor);
         $env = $this->find($id);
         if ($env['status'] !== 'draft') {
             throw new SignError('envelope_not_draft', 'Only a draft envelope can be sent.');
@@ -308,6 +311,7 @@ final class Signing
      */
     public function invite(string $id, string $signerId, string $actor): array
     {
+        $this->checkActor($actor);
         $env = $this->find($id);
         if (! self::isData($env)) {
             throw new SignError('invalid_request', 'invite() is for data mode; a pdf envelope invites every signer when it is sent.');
@@ -448,13 +452,16 @@ final class Signing
 
     public function void(string $id, string $reason, string $actor): array
     {
+        $this->checkActor($actor);
         $env = $this->find($id);
         if (! in_array($env['status'], ['draft', 'sent'], true)) {
             throw new SignError('envelope_not_open', 'Only a draft or sent envelope can be voided.');
         }
+        // Checked before the status is saved: a refused reason leaves the envelope as it was.
+        $reason = $this->text($reason, (int) $this->config->get('max_decline_reason'), allowEmpty: true);
         $env['status'] = 'voided';
         $this->repo->saveEnvelope($env);
-        $this->event($id, 'envelope.voided', $actor, Context::none(), ['reason' => $this->text($reason, (int) $this->config->get('max_decline_reason'), allowEmpty: true)]);
+        $this->event($id, 'envelope.voided', $actor, Context::none(), ['reason' => $reason]);
 
         return $this->wire($env);
     }
@@ -466,6 +473,7 @@ final class Signing
      */
     public function remind(string $id, string $actor): array
     {
+        $this->checkActor($actor);
         $env = $this->openEnvelope($this->find($id));
         foreach ($env['signers'] as $signer) {
             if (in_array($signer['status'], ['pending', 'viewed'], true) && (! self::isData($env) || ($signer['invited_at'] ?? null) !== null)) {
@@ -915,6 +923,8 @@ final class Signing
             if ($stepUpEvidence === null) {
                 throw new SignError('step_up_required', 'This envelope needs a passkey confirmation to sign.');
             }
+            // The host's data, checked before the accept code is spent and before any event of this signature.
+            $stepUpEvidence = HostData::plain($stepUpEvidence, 'The step-up evidence');
             $method = 'otp+passkey';
         }
 
@@ -1109,6 +1119,10 @@ final class Signing
         if (! is_array($doc) || ! is_array($doc['blocks'] ?? null) || count($doc['blocks']) > (int) $this->config->get('max_document_blocks')) {
             throw new SignError('invalid_request', 'document is a fine-print document with a blocks list.');
         }
+        // Its content hash is taken over its JSON, so a document that has none (text that is not UTF-8) has no hash.
+        if (json_encode($doc) === false) {
+            throw new SignError('invalid_request', 'document cannot be written as JSON: '.json_last_error_msg().'.');
+        }
         $errors = Agent::validate($doc, ['fields' => true]);
         if ($errors !== []) {
             throw new SignError('invalid_request', 'document is invalid at '.$errors[0]['path'].': '.$errors[0]['message']);
@@ -1170,8 +1184,8 @@ final class Signing
     private function title(array $input): string
     {
         $title = $input['title'] ?? null;
-        if (! is_string($title) || trim($title) === '' || mb_strlen($title, 'UTF-8') > (int) $this->config->get('max_title')) {
-            throw new SignError('invalid_request', 'title is a non-empty string of at most '.$this->config->get('max_title').' characters.');
+        if (! is_string($title) || ! mb_check_encoding($title, 'UTF-8') || trim($title) === '' || mb_strlen($title, 'UTF-8') > (int) $this->config->get('max_title')) {
+            throw new SignError('invalid_request', 'title is a non-empty UTF-8 string of at most '.$this->config->get('max_title').' characters.');
         }
 
         return $title;
@@ -1190,9 +1204,9 @@ final class Signing
             $name = $s['name'] ?? null;
             $email = $s['email'] ?? null;
             if (! is_string($sid) || preg_match(Schema::FIELD_ID, $sid) !== 1 || isset($signers[$sid])
-                || ! is_string($name) || trim($name) === '' || mb_strlen($name, 'UTF-8') > (int) $this->config->get('max_name')
+                || ! is_string($name) || ! mb_check_encoding($name, 'UTF-8') || trim($name) === '' || mb_strlen($name, 'UTF-8') > (int) $this->config->get('max_name')
                 || ! is_string($email) || strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                throw new SignError('invalid_request', "signers[{$i}] needs a unique id (A-Z, a-z, 0-9, _ and -), a name and a valid email.");
+                throw new SignError('invalid_request', "signers[{$i}] needs a unique id (A-Z, a-z, 0-9, _ and -), a name (UTF-8) and a valid email.");
             }
             $signers[$sid] = ['id' => $sid, 'name' => trim($name), 'email' => $email, 'order' => $i + 1, 'status' => 'pending',
                 'consent' => null, 'consent_seq' => null, 'signed_at' => null, 'declined_at' => null, 'decline_reason' => null,
@@ -1306,8 +1320,8 @@ final class Signing
                 throw $bad('required is true or false.');
             }
             $label = $f['label'] ?? null;
-            if ($label !== null && (! is_string($label) || trim($label) === '' || mb_strlen($label, 'UTF-8') > (int) $this->config->get('max_name'))) {
-                throw $bad('label is a short non-empty string.');
+            if ($label !== null && (! is_string($label) || ! mb_check_encoding($label, 'UTF-8') || trim($label) === '' || mb_strlen($label, 'UTF-8') > (int) $this->config->get('max_name'))) {
+                throw $bad('label is a short non-empty UTF-8 string.');
             }
             $anchor = $f['anchor'] ?? null;
             if ($anchor !== null && (! is_array($anchor) || array_keys($anchor) !== ['pointer'] || ! is_string($anchor['pointer'])
@@ -1736,6 +1750,9 @@ final class Signing
         ?callable $guard = null, ?callable $after = null): array
     {
         $at = $this->at();
+        // A net, not the check: whatever changes state before its event checks the host's data before that.
+        HostData::text($actor, 'The actor');
+        $data = HostData::plain($data, "The {$type} event's data", HostData::MAX_DEPTH + 1);
 
         $event = $this->repo->appendEvent($envelopeId, function (?array $last) use ($envelopeId, $at, $type, $actor, $source, $ctx, $data, $guard, $after): array {
             if ($guard !== null) {
@@ -1809,6 +1826,12 @@ final class Signing
             // Deliberately swallowed: the event is chained; the hook is best-effort
             // here and at-least-once under the Laravel bridge's queued delivery.
         }
+    }
+
+    /** The sender the host named goes into the event, so it is checked before the operation changes anything. */
+    private function checkActor(string $actor): void
+    {
+        HostData::text($actor, 'The actor');
     }
 
     private function actor(array $signer): string
