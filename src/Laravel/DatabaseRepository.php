@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace FancySign\Laravel;
 
-use FancySign\Repository\Repository;
+use FancySign\Repository\AtomicRepository;
+use FancySign\Support\StorageBounds;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -13,14 +14,20 @@ use Illuminate\Database\ConnectionInterface;
  * a unique (envelope_id, seq) so two writers can never both claim a seq.
  * Blobs (the PDFs) are base64 in a text column, so every driver stores them.
  */
-final class DatabaseRepository implements Repository
+final class DatabaseRepository implements AtomicRepository
 {
     private const JSON = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR;
 
     public function __construct(private readonly ConnectionInterface $db) {}
 
+    public function transaction(callable $operation): mixed
+    {
+        return $this->db->transaction($operation);
+    }
+
     public function saveEnvelope(array $envelope): void
     {
+        StorageBounds::row('envelopes', $envelope);
         $this->db->table('fancy_sign_envelopes')->updateOrInsert(['id' => $envelope['id']], [
             'org_id' => $envelope['org_id'], 'status' => $envelope['status'], 'created_by' => $envelope['created_by'],
             'data' => json_encode($envelope, self::JSON), 'created_at' => $envelope['created_at'],
@@ -50,6 +57,7 @@ final class DatabaseRepository implements Repository
             $this->db->table('fancy_sign_envelopes')->where('id', $envelopeId)->lockForUpdate()->value('id');
             $last = $this->db->table('fancy_sign_events')->where('envelope_id', $envelopeId)->orderByDesc('seq')->first();
             $event = $build($last === null ? null : $this->row($last));
+            StorageBounds::row('events', $event);
             $this->db->table('fancy_sign_events')->insert(['data' => json_encode($event['data'] === [] ? new \stdClass : $event['data'], self::JSON)] + $event);
 
             return $event;
@@ -82,6 +90,7 @@ final class DatabaseRepository implements Repository
     /** `order` is a reserved word in SQL, so its column is `signing_order`. */
     public function saveOrgSettings(array $settings): void
     {
+        StorageBounds::row('org_settings', $settings);
         $row = $settings;
         unset($row['order']);
         if (array_key_exists('order', $settings)) {
@@ -92,6 +101,7 @@ final class DatabaseRepository implements Repository
 
     public function putLink(string $tokenHash, string $envelopeId, string $signerId): void
     {
+        StorageBounds::row('links', ['token_hash' => $tokenHash, 'envelope_id' => $envelopeId, 'signer_id' => $signerId]);
         $this->db->table('fancy_sign_links')->insert(['token_hash' => $tokenHash, 'envelope_id' => $envelopeId, 'signer_id' => $signerId]);
     }
 
@@ -109,6 +119,7 @@ final class DatabaseRepository implements Repository
 
     public function putOtp(string $key, array $otp): void
     {
+        StorageBounds::row('otps', ['key' => $key] + $otp);
         $this->db->table('fancy_sign_otps')->updateOrInsert(['key' => $key], $otp);
     }
 
@@ -126,6 +137,7 @@ final class DatabaseRepository implements Repository
 
     public function putSession(string $hash, array $session): void
     {
+        StorageBounds::row('sessions', ['hash' => $hash] + $session);
         $this->db->table('fancy_sign_sessions')->insert(['hash' => $hash] + $session);
     }
 
@@ -138,6 +150,8 @@ final class DatabaseRepository implements Repository
 
     public function hit(string $key, int $windowSeconds, int $now): int
     {
+        StorageBounds::row('hits', ['key' => $key]);
+
         return $this->db->transaction(function () use ($key, $windowSeconds, $now): int {
             $r = $this->db->table('fancy_sign_hits')->where('key', $key)->lockForUpdate()->first();
             $count = $r === null || (int) $r->ends <= $now ? 1 : (int) $r->count + 1;
@@ -150,6 +164,7 @@ final class DatabaseRepository implements Repository
 
     public function putBlob(string $key, string $bytes): void
     {
+        StorageBounds::row('blobs', ['key' => $key]);
         $this->db->table('fancy_sign_blobs')->updateOrInsert(['key' => $key], ['bytes' => base64_encode($bytes)]);
     }
 

@@ -25,6 +25,8 @@ interface Repository
      * Append an event to an envelope's chain. `$build` receives the last event
      * (or null) and returns the new one; the store runs it under a lock so two
      * writers can never both claim the same seq.
+     * Writes made by `$build` (for example the envelope's status) and the
+     * event must commit together, or all roll back if the append throws.
      *
      * @param  callable(?array): array<string, mixed>  $build
      * @return array<string, mixed> the stored event

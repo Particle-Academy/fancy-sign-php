@@ -16,14 +16,17 @@ use FancySign\Events\EnvelopeEventRecorded;
 use FancySign\Listener\SignListener;
 use FancySign\Mail\SignMailer;
 use FancySign\Pdf\Renderer;
+use FancySign\Repository\AtomicRepository;
 use FancySign\Repository\Repository;
 use FancySign\Seal\Ed25519;
 use FancySign\StepUp\StepUpVerifier;
 use FancySign\Support\Clock;
 use FancySign\Support\Context;
 use FancySign\Support\HostData;
+use FancySign\Support\StorageBounds;
 use FancySign\Support\SystemClock;
 use FinePrint\Agent;
+use FinePrint\Exceptions\SchemaException;
 use FinePrint\Writer\Schema;
 
 /**
@@ -58,8 +61,8 @@ final class Signing
         private readonly string $sealSecretKey,
         private readonly string $appKey,
         private $linkUrl,
-        private readonly Config $config = new Config(),
-        private readonly Clock $clock = new SystemClock(),
+        private readonly Config $config = new Config,
+        private readonly Clock $clock = new SystemClock,
         private readonly ?StepUpVerifier $stepUp = null,
         private readonly ?SignListener $listener = null,
     ) {
@@ -67,7 +70,7 @@ final class Signing
             throw new \InvalidArgumentException('fancy-sign needs an application key of at least 16 bytes to hash one-time codes.');
         }
         $this->sealPublic = Ed25519::publicFromSecret($sealSecretKey);
-        $this->renderer = new Renderer();
+        $this->renderer = new Renderer;
     }
 
     public function config(): Config
@@ -90,11 +93,16 @@ final class Signing
     public function create(array $input, string $actor, ?string $orgId = null): array
     {
         $this->checkActor($actor);
+        if ($orgId !== null) {
+            StorageBounds::text($orgId, StorageBounds::ORGANISATION, 'The organisation id');
+        }
         $id = self::ulid($this->clock->now()->getTimestamp());
         $env = $this->validated($input, ['id' => $id, 'org_id' => $orgId, 'status' => 'draft', 'created_at' => $this->at(),
             'sent_at' => null, 'completed_at' => null, 'completion' => null, 'created_by' => $actor]);
-        $env = $this->store($env);
-        $this->event($id, 'envelope.created', $actor, Context::none(), ['title' => $env['title']]);
+        $this->event($id, 'envelope.created', $actor, Context::none(), ['title' => $env['title']],
+            after: function () use (&$env): void {
+                $env = $this->store($env);
+            });
 
         return $this->wire($env);
     }
@@ -106,6 +114,7 @@ final class Signing
      */
     public function update(string $id, array $input, string $actor): array
     {
+        $this->checkActor($actor);
         $env = $this->find($id);
         if ($env['status'] !== 'draft') {
             throw new SignError('envelope_not_draft', 'Only a draft envelope can be changed.');
@@ -220,7 +229,6 @@ final class Signing
             }
             unset($s);
         }
-        $this->repo->putBlob("as-sent/{$id}", $out['bytes']);
         $env['document']['as_sent_sha256'] = hash('sha256', $out['bytes']);
         $env['document']['as_sent_bytes'] = strlen($out['bytes']);
         $env['document']['pages'] = $out['pages'];
@@ -230,8 +238,11 @@ final class Signing
         $env['document']['reference_page'] = $placement === 'signature_page' ? $out['authoredPages'] + 1 : $out['pages'];
         $env['status'] = 'sent';
         $env['sent_at'] = $this->at();
-        $this->repo->saveEnvelope($env);
-        $this->event($id, 'envelope.sent', $actor, Context::none(), ['as_sent_sha256' => $env['document']['as_sent_sha256'], 'pages' => $out['pages']]);
+        $this->event($id, 'envelope.sent', $actor, Context::none(), ['as_sent_sha256' => $env['document']['as_sent_sha256'], 'pages' => $out['pages']],
+            after: function () use ($env, $id, $out): void {
+                $this->repo->putBlob("as-sent/{$id}", $out['bytes']);
+                $this->repo->saveEnvelope($env);
+            });
         foreach ($env['signers'] as $signer) {
             if ($signer['status'] !== 'waiting') {
                 $this->mailLink($env, $signer, $actor, 'email.sent');
@@ -288,9 +299,9 @@ final class Signing
         }
         $env['status'] = 'sent';
         $env['sent_at'] = $this->at();
-        $this->repo->saveEnvelope($env);
         $this->event($env['id'], 'envelope.sent', $actor, Context::none(), ['mode' => 'data', 'data_sha256' => $env['document']['data_sha256'],
-            'data_bytes' => $env['document']['data_bytes'], 'fields_sha256' => $env['document']['fields_sha256']]);
+            'data_bytes' => $env['document']['data_bytes'], 'fields_sha256' => $env['document']['fields_sha256']],
+            after: fn () => $this->repo->saveEnvelope($env));
 
         return $this->wire($this->find($env['id']));
     }
@@ -425,7 +436,7 @@ final class Signing
     {
         try {
             return $this->renderer->build($env, (string) $this->config->get('signature_page_title'), $preview);
-        } catch (\FinePrint\Exceptions\SchemaException $e) {
+        } catch (SchemaException $e) {
             throw self::unrenderable($e);
         }
     }
@@ -440,12 +451,12 @@ final class Signing
     {
         try {
             return $this->renderer->render($model);
-        } catch (\FinePrint\Exceptions\SchemaException $e) {
+        } catch (SchemaException $e) {
             throw self::unrenderable($e);
         }
     }
 
-    private static function unrenderable(\FinePrint\Exceptions\SchemaException $e): SignError
+    private static function unrenderable(SchemaException $e): SignError
     {
         return new SignError('invalid_request', 'The document could not be rendered: '.($e->errors[0]['path'] ?? '').' '.($e->errors[0]['message'] ?? ''));
     }
@@ -460,8 +471,8 @@ final class Signing
         // Checked before the status is saved: a refused reason leaves the envelope as it was.
         $reason = $this->text($reason, (int) $this->config->get('max_decline_reason'), allowEmpty: true);
         $env['status'] = 'voided';
-        $this->repo->saveEnvelope($env);
-        $this->event($id, 'envelope.voided', $actor, Context::none(), ['reason' => $reason]);
+        $this->event($id, 'envelope.voided', $actor, Context::none(), ['reason' => $reason],
+            after: fn () => $this->repo->saveEnvelope($env));
 
         return $this->wire($env);
     }
@@ -590,7 +601,7 @@ final class Signing
                 }
                 $d = (array) $e['data'];
                 if (($d['final_sha256'] ?? null) === $sha256 && ($d['final_bytes'] ?? null) === $bytes) {
-                    throw new FinalExists();
+                    throw new FinalExists;
                 }
 
                 throw new SignError('final_already_attached', 'A different final document is already registered for this envelope.');
@@ -988,11 +999,13 @@ final class Signing
         $this->signerMayAct($signer);
         $this->session($env, $signer, $session);
         $reason = $this->text($reason, (int) $this->config->get('max_decline_reason'));
-        $event = $this->event($env['id'], 'signer.declined', $this->actor($signer), $ctx, ['reason' => $reason]);
-        $this->updateSigner($env['id'], $signer['id'], ['status' => 'declined', 'declined_at' => $event['at'], 'decline_reason' => $reason]);
-        $env = $this->find($env['id']);
-        $env['status'] = 'declined';
-        $this->repo->saveEnvelope($env);
+        $this->event($env['id'], 'signer.declined', $this->actor($signer), $ctx, ['reason' => $reason],
+            after: function (array $event) use ($env, $signer, $reason): void {
+                $this->updateSigner($env['id'], $signer['id'], ['status' => 'declined', 'declined_at' => $event['at'], 'decline_reason' => $reason]);
+                $changed = $this->find($env['id']);
+                $changed['status'] = 'declined';
+                $this->repo->saveEnvelope($changed);
+            });
 
         return $this->signerView($token, $session);
     }
@@ -1062,7 +1075,24 @@ final class Signing
     private function complete(array $env): void
     {
         // envelope.completed and seal.applied reach the host after the save at the end, never before.
-        $this->holdingEvents(fn () => $this->completeNow($env));
+        $this->holdingEvents(function () use ($env): void {
+            if (! $this->repo instanceof AtomicRepository) {
+                // Existing custom stores keep their API. They may opt in to
+                // the same multi-event transaction as both shipped stores.
+                $this->completeNow($env);
+
+                return;
+            }
+            $before = $this->held;
+            try {
+                $this->repo->transaction(fn () => $this->completeNow($env));
+            } catch (\Throwable $error) {
+                // Do not tell the host about events removed by this rollback.
+                // Events from earlier, committed signature stages remain held.
+                $this->held = $before;
+                throw $error;
+            }
+        });
     }
 
     private function completeNow(array $env): void
@@ -1411,6 +1441,8 @@ final class Signing
      */
     public function setOrgSettings(string $orgId, array $input, string $actor): array
     {
+        $this->checkActor($actor);
+        StorageBounds::text($orgId, StorageBounds::ORGANISATION, 'The organisation id');
         if ($orgId === '' || strlen($orgId) > 64) {
             throw new SignError('invalid_request', 'An organisation id is 1 to 64 characters.');
         }
@@ -1561,8 +1593,8 @@ final class Signing
     {
         if ($env['status'] === 'sent' && $env['settings']['expires_at'] !== null && strtotime($env['settings']['expires_at']) <= $this->clock->now()->getTimestamp()) {
             $env['status'] = 'expired';
-            $this->repo->saveEnvelope($env);
-            $this->event($env['id'], 'envelope.expired', 'system', Context::none(), []);
+            $this->event($env['id'], 'envelope.expired', 'system', Context::none(), [],
+                after: fn () => $this->repo->saveEnvelope($env));
         }
         if ($env['status'] !== 'sent') {
             throw new SignError('envelope_not_open', 'This envelope is not open for signing.');
@@ -1751,7 +1783,7 @@ final class Signing
     {
         $at = $this->at();
         // A net, not the check: whatever changes state before its event checks the host's data before that.
-        HostData::text($actor, 'The actor');
+        $this->checkActor($actor);
         $data = HostData::plain($data, "The {$type} event's data", HostData::MAX_DEPTH + 1);
 
         $event = $this->repo->appendEvent($envelopeId, function (?array $last) use ($envelopeId, $at, $type, $actor, $source, $ctx, $data, $guard, $after): array {
@@ -1831,7 +1863,7 @@ final class Signing
     /** The sender the host named goes into the event, so it is checked before the operation changes anything. */
     private function checkActor(string $actor): void
     {
-        HostData::text($actor, 'The actor');
+        StorageBounds::text($actor, StorageBounds::ACTOR, 'The actor');
     }
 
     private function actor(array $signer): string

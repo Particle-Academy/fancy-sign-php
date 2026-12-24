@@ -60,6 +60,15 @@ phase 1, SES. Wire contract: plan section 5.10, as implemented by the routes in
   consent version, `attachFinal`'s actor), never a replacement. `HostDataTest` compares the whole store
   before and after. It never runs on stored rows, so it cannot stop old evidence
   verifying.
+- **Storage widths are checked on new writes, not old evidence.**
+  `StorageBounds` follows every bounded string column in the migrations.
+  Actors are at most 191 UTF-8 characters, organisation ids at most 64; indexed
+  text cannot contain NUL. Both shipped stores enforce these constraints.
+  Envelope status writes run inside their event's append callback. A custom
+  repository must roll back callback writes if the append fails. The additive
+  `AtomicRepository` interface groups completion's events and final state in
+  one transaction; both shipped stores implement it. A rollback removes only
+  that batch from the held host notifications. Earlier committed events stay.
 - **The verifier does not claim an event list is whole.** The sealed head is
   `envelope.completed`; a list cut after it verifies, by fancy-conformance
   `sign/completion` `0010`, and because a v0.7.0 host listener could store such

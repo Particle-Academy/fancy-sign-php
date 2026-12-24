@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace FancySign\Repository;
 
+use FancySign\Support\StorageBounds;
+
 /** A Repository in PHP arrays: for tests and short scripts, never for production. */
-final class InMemoryRepository implements Repository
+final class InMemoryRepository implements AtomicRepository
 {
     /** @var array<string, array<string, mixed>> */
     private array $envelopes = [];
@@ -38,11 +40,13 @@ final class InMemoryRepository implements Repository
 
     public function saveOrgSettings(array $settings): void
     {
+        StorageBounds::row('org_settings', $settings);
         $this->orgs[$settings['org_id']] = $settings;
     }
 
     public function saveEnvelope(array $envelope): void
     {
+        StorageBounds::row('envelopes', $envelope);
         $this->envelopes[$envelope['id']] = $envelope;
     }
 
@@ -58,11 +62,30 @@ final class InMemoryRepository implements Repository
 
     public function appendEvent(string $envelopeId, callable $build): array
     {
-        $list = $this->events[$envelopeId] ?? [];
-        $event = $build($list === [] ? null : $list[count($list) - 1]);
-        $this->events[$envelopeId][] = $event;
+        // The callback may save the envelope or a blob. Match SQL's rollback
+        // if building, validating or storing the paired event fails.
+        return $this->transaction(function () use ($envelopeId, $build): array {
+            $list = $this->events[$envelopeId] ?? [];
+            $event = $build($list === [] ? null : $list[count($list) - 1]);
+            StorageBounds::row('events', $event);
+            $this->events[$envelopeId][] = $event;
 
-        return $event;
+            return $event;
+        });
+    }
+
+    public function transaction(callable $operation): mixed
+    {
+        $before = get_object_vars($this);
+        try {
+            return $operation();
+        } catch (\Throwable $error) {
+            foreach ($before as $property => $value) {
+                $this->{$property} = $value;
+            }
+            throw $error;
+        }
+
     }
 
     public function events(string $envelopeId): array
@@ -72,6 +95,7 @@ final class InMemoryRepository implements Repository
 
     public function putLink(string $tokenHash, string $envelopeId, string $signerId): void
     {
+        StorageBounds::row('links', ['token_hash' => $tokenHash, 'envelope_id' => $envelopeId, 'signer_id' => $signerId]);
         $this->links[$tokenHash] = ['envelope_id' => $envelopeId, 'signer_id' => $signerId];
     }
 
@@ -87,6 +111,7 @@ final class InMemoryRepository implements Repository
 
     public function putOtp(string $key, array $otp): void
     {
+        StorageBounds::row('otps', ['key' => $key] + $otp);
         $this->otps[$key] = $otp;
     }
 
@@ -100,6 +125,7 @@ final class InMemoryRepository implements Repository
 
     public function putSession(string $hash, array $session): void
     {
+        StorageBounds::row('sessions', ['hash' => $hash] + $session);
         $this->sessions[$hash] = $session;
     }
 
@@ -110,6 +136,7 @@ final class InMemoryRepository implements Repository
 
     public function hit(string $key, int $windowSeconds, int $now): int
     {
+        StorageBounds::row('hits', ['key' => $key]);
         $h = $this->hits[$key] ?? null;
         if ($h === null || $h['ends'] <= $now) {
             $h = ['count' => 0, 'ends' => $now + $windowSeconds];
@@ -122,6 +149,7 @@ final class InMemoryRepository implements Repository
 
     public function putBlob(string $key, string $bytes): void
     {
+        StorageBounds::row('blobs', ['key' => $key]);
         $this->blobs[$key] = $bytes;
     }
 

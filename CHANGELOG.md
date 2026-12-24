@@ -8,6 +8,11 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+### Security
+
+- Refuse actors longer than 191 UTF-8 characters, invalid organisation ids and NUL in indexed text before changing state. Both shipped stores now enforce all bounded string columns, including on SQLite. Invalid input returns `invalid_request`; existing stored chains are read and verified unchanged.
+- Save envelope status and its event in the same append transaction. Completion's events, document and status also roll back together in the shipped stores; rolled-back completion events are never delivered to the host. Custom repositories keep the existing interface and can implement the additive `AtomicRepository` interface for multi-event completion transactions; their append callback must remain atomic.
+
 ## [0.7.2] - 2026-12-24
 
 ### Added
