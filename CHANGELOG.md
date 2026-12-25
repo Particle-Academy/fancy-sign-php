@@ -8,6 +8,8 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-25
+
 ### Changed
 
 - Delegate canonical JSON and the sequence/link/hash verification walk to

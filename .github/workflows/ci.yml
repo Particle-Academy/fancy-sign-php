@@ -112,7 +112,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Particle-Academy/fancy-conformance
-          ref: d3c6cbbd683fe0ed3f83bbd468fb443c0d5b9509
+          ref: f3514882acb2c06b5ccffd0bb52d9937a8cc6041
           path: .conformance
           persist-credentials: false
 
