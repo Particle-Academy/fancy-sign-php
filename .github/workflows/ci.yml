@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FANCY_CONFORMANCE_ROOT: ${{ github.workspace }}/.conformance
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -105,13 +108,24 @@ jobs:
       - name: Floor PHP at the PHP2Shell-patched release (CVE-2026-109618/109619)
         run: php -r '$v=$argv[1]??PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION.".".PHP_RELEASE_VERSION; $f=["8.5"=>"8.5.12","8.4"=>"8.4.27","8.3"=>"8.3.36","8.2"=>"8.2.35"][implode(".",array_slice(explode(".",$v),0,2))]??(version_compare($v,"8.6",">=")?"8.6":"8.2.35"); if(version_compare($v,$f,"<")){echo "::error::PHP $v is below the PHP2Shell floor $f".PHP_EOL;exit(1);} echo "PHP $v >= PHP2Shell floor $f".PHP_EOL;'
 
+      - name: Checkout immutable supplemental compatibility fixtures
+        uses: actions/checkout@v7
+        with:
+          repository: Particle-Academy/fancy-conformance
+          ref: d3c6cbbd683fe0ed3f83bbd468fb443c0d5b9509
+          path: .conformance
+          persist-credentials: false
+
       - name: Install dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
 
       # A hand-built Laravel kernel on in-memory SQLite with the array mailer
       # (tests/Support/TestApp.php). No network, no provider keys.
       - name: Run tests
-        run: vendor/bin/pest --colors=always
+        run: php vendor/bin/pest --colors=always --fail-on-warning --fail-on-risky --fail-on-deprecation --fail-on-notice --fail-on-skipped
+
+      - name: Verify released stored signing evidence and input digests
+        run: php .conformance/runners/php/stored-sign-inputs.php .
 
       - name: Validate Composer manifest
         run: composer validate --strict

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace FancySign\Chain;
 
-use FancySign\Support\CanonicalJson;
+use FancyHashChain\HashChain;
 use InvalidArgumentException;
 use stdClass;
 
@@ -23,7 +23,7 @@ use stdClass;
  */
 final class EventChain
 {
-    public const GENESIS = '0000000000000000000000000000000000000000000000000000000000000000';
+    public const GENESIS = HashChain::GENESIS;
 
     /** The closed event set (plan section 5.4). */
     public const TYPES = [
@@ -48,7 +48,13 @@ final class EventChain
      */
     public static function hashOf(string $prev, array $e): string
     {
-        return hash('sha256', $prev."\n".CanonicalJson::encode([
+        return HashChain::hashOf($prev, self::payload($e));
+    }
+
+    /** The signing field list stays here; the shared package knows no event schema. */
+    private static function payload(array $e): array
+    {
+        return [
             'seq' => $e['seq'],
             'envelope_id' => $e['envelope_id'],
             'at' => $e['at'],
@@ -58,7 +64,7 @@ final class EventChain
             'ip' => $e['ip'],
             'user_agent' => $e['user_agent'],
             'data' => $e['data'] === [] ? new stdClass : $e['data'],
-        ]));
+        ];
     }
 
     /**
@@ -121,39 +127,21 @@ final class EventChain
      */
     public static function verify(array $rows): array
     {
-        $prev = self::GENESIS;
-        $expected = 1;
-        $checked = 0;
         $envelope = null;
-        foreach ($rows as $row) {
-            $seq = (int) ($row['seq'] ?? 0);
-            if ($seq !== $expected) {
-                return ['ok' => false, 'checked' => $checked, 'head' => $prev, 'seq' => $seq, 'problem' => 'sequence_gap'];
-            }
-            if (($row['prev_hash'] ?? null) !== $prev) {
-                return ['ok' => false, 'checked' => $checked, 'head' => $prev, 'seq' => $seq, 'problem' => 'broken_link'];
-            }
+
+        return HashChain::verify($rows, static function (array $row) use (&$envelope): array {
             $envelope ??= $row['envelope_id'] ?? null;
             // Decoded with objects kept as objects: {"0": "x"} must hash as an object, never as a list.
             $data = is_string($row['data'] ?? null) ? json_decode($row['data'], false) : ($row['data'] ?? null);
-            $ok = (is_array($data) || $data instanceof stdClass) && ($row['envelope_id'] ?? null) === $envelope;
-            try {
-                $ok = $ok && self::hashOf($prev, [
-                    'seq' => $seq, 'envelope_id' => (string) $row['envelope_id'], 'at' => (string) ($row['at'] ?? ''),
-                    'type' => (string) ($row['type'] ?? ''), 'actor' => (string) ($row['actor'] ?? ''), 'source' => (string) ($row['source'] ?? ''),
-                    'ip' => $row['ip'] ?? null, 'user_agent' => $row['user_agent'] ?? null, 'data' => $data,
-                ]) === ($row['hash'] ?? null);
-            } catch (\Throwable) {
-                $ok = false;
+            if ((! is_array($data) && ! $data instanceof stdClass) || ($row['envelope_id'] ?? null) !== $envelope) {
+                throw new InvalidArgumentException('The stored event has invalid data or another envelope scope.');
             }
-            if (! $ok) {
-                return ['ok' => false, 'checked' => $checked, 'head' => $prev, 'seq' => $seq, 'problem' => 'hash_mismatch'];
-            }
-            $prev = (string) $row['hash'];
-            $expected++;
-            $checked++;
-        }
 
-        return ['ok' => true, 'checked' => $checked, 'head' => $prev];
+            return self::payload([
+                'seq' => (int) ($row['seq'] ?? 0), 'envelope_id' => (string) $row['envelope_id'], 'at' => (string) ($row['at'] ?? ''),
+                'type' => (string) ($row['type'] ?? ''), 'actor' => (string) ($row['actor'] ?? ''), 'source' => (string) ($row['source'] ?? ''),
+                'ip' => $row['ip'] ?? null, 'user_agent' => $row['user_agent'] ?? null, 'data' => $data,
+            ]);
+        });
     }
 }

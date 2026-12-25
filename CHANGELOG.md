@@ -8,6 +8,15 @@ BREAKING and says what a consumer must do.
 
 ## [Unreleased]
 
+### Changed
+
+- Delegate canonical JSON and the sequence/link/hash verification walk to
+  `particle-academy/fancy-hash-chain` (`>=0.1.0 <2.0`). Public signing methods,
+  event types and the signing payload field list stay unchanged. Historical
+  chains, all four sealed record types, and mark/field/step-up digests retain
+  their exact bytes; no migration or rehash is performed. Compatibility captures
+  cover SQLite only; PostgreSQL and MySQL are not covered.
+
 ## [0.7.3] - 2026-12-24
 
 ### Security

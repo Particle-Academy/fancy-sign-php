@@ -24,7 +24,7 @@ phase 1, SES. Wire contract: plan section 5.10, as implemented by the routes in
 | `src/Pdf/Renderer.php` | as-sent PDF, final PDF (incremental update), certificate |
 | `src/Repository/` | the storage contract and the in-memory store |
 | `src/Laravel/` | provider, database store, mailer, sender policy, controllers |
-| `src/Support/CanonicalJson.php` | change-council's canonical JSON, copied |
+| `src/Support/CanonicalJson.php` | compatibility facade over fancy-hash-chain's legacy canonical JSON |
 | `src/Support/HostData.php` | refuses host data the chain cannot hold, before anything changes |
 | `src/Data/CanonicalDocument.php` | `fsig-data-1`, data mode's canonical form (floats printed as ECMAScript does) |
 | `src/Data/SignatureRecord.php`, `DataCompletion.php` | data mode's `fsig_sig_v1_` per-signature record and `fsig_v2_` completion |
@@ -33,8 +33,10 @@ phase 1, SES. Wire contract: plan section 5.10, as implemented by the routes in
 
 ## Invariants
 
-- **Standard library only.** sodium, `hash`, `hash_hmac`, `random_int`,
-  `random_bytes`. A new dependency is an approval request, never a `require`.
+- **Cryptographic operations use the standard library.** sodium, `hash`,
+  `hash_hmac`, `random_int`, `random_bytes`. The dependency-free fancy-hash-chain
+  package supplies the shared canonical bytes and generic chain walk. Signing
+  keeps its event types, payload fields and envelope-scope checks.
 - **Secrets are stored hashed.** Link tokens and session tokens as SHA-256;
   codes as `HMAC-SHA256(app key, envelope|signer|purpose|code)`. A code goes to
   the mailer and nowhere else: never an event, a log or a response.
