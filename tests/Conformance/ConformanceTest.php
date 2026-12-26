@@ -17,7 +17,7 @@ use ParticleAcademy\Conformance\Conformance;
  * only), the installed version is asserted exactly, and the first two tests
  * make the pin a checked claim.
  */
-const FSC_PINNED_SUITE_VERSION = '0.66.0';
+const FSC_PINNED_SUITE_VERSION = '0.69.0';
 
 /** Exact row counts. A row lost between the exporter and the loader fails here. */
 const FSC_ROWS = [
@@ -41,8 +41,9 @@ it('pins the fixture set exactly in composer.json', function (): void {
 it('runs every sign suite in the fixture set, and no other', function (): void {
     $found = array_values(array_filter(Conformance::listSuites(), fn (string $s) => str_starts_with($s, 'sign/')));
     sort($found);
-    // sign/stored-chain is not exported: a released version stored it (StoredChainTest).
-    $ours = [...Export::SUITES, 'sign/stored-chain'];
+    // Not exported, because a released version stored them: sign/stored-chain
+    // (StoredChainTest) and sign/stored-inputs (SharedCoreCompatibilityTest).
+    $ours = [...Export::SUITES, 'sign/stored-chain', 'sign/stored-inputs'];
     sort($ours);
 
     expect($found)->toBe($ours)->and(array_keys(FSC_ROWS))->toBe(Export::SUITES);
